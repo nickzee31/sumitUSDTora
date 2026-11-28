@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "govinda-usdt",
+  "main": ".output/server/index.mjs",
+  "compatibility_date": "2025-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".output/public",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "govinda-usdt-db",
+      "database_id": "916f7856-c622-4ca9-90dc-4bfb47ad7373",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "APP_NAME": "SumitUSDTora",
+    "ENABLE_DEMO_ACCOUNTS": "true"
+  }
+}

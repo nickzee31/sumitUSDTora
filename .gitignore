@@ -1,0 +1,10 @@
+node_modules/
+.output/
+.wrangler/
+.nitro/
+dist/
+.env
+.env.*
+.dev.vars
+*.log
+.DS_Store
