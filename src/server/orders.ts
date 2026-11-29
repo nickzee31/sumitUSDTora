@@ -1,5 +1,6 @@
 import { recordAuditLog } from "./audit";
 import { randomId } from "./crypto";
+import { isRateLimited } from "./rate-limit";
 import { getCurrentRate, getPaymentConfig } from "./settings";
 import type {
   AdminCustomerRow,
@@ -49,6 +50,14 @@ export async function createOrder(
 ): Promise<{ order: OrderRow } | { error: string; status: number }> {
   if (user.role === "admin") {
     return { error: "Admin accounts cannot place customer orders.", status: 403 };
+  }
+  if (
+    await isRateLimited(db, [
+      { action: "ORDER_CREATED", windowModifier: "-15 minutes", column: "actor_user_id", value: user.id, limit: 10 },
+      { action: "ORDER_CREATED", windowModifier: "-15 minutes", column: "ip_address", value: ipAddress, limit: 20 },
+    ])
+  ) {
+    return { error: "Too many order requests. Please try again later.", status: 429 };
   }
   if (!Number.isFinite(input.inrAmount) || input.inrAmount < 500 || input.inrAmount > 10_000_000) {
     return { error: "Order amount must be between ₹500 and ₹1,00,00,000.", status: 400 };
@@ -158,6 +167,19 @@ export async function submitOrderPayment(
   }
   if (order.status !== "pending_payment") {
     return { error: `Cannot submit payment for an order in '${order.status}' status.`, status: 400 };
+  }
+  if (
+    await isRateLimited(db, [
+      {
+        action: "ORDER_PAYMENT_SUBMITTED",
+        windowModifier: "-15 minutes",
+        column: "actor_user_id",
+        value: user.id,
+        limit: 10,
+      },
+    ])
+  ) {
+    return { error: "Too many payment submission attempts. Please try again later.", status: 429 };
   }
 
   const ref = input.paymentReference.trim();

@@ -1,7 +1,12 @@
 import { recordAuditLog } from "./audit";
 import { generateToken, hashPassword, randomId, sha256Hex, verifyPassword } from "./crypto";
 import { parseCookies, SESSION_COOKIE_NAME, SESSION_TTL_SECONDS } from "./http";
+import { isRateLimited } from "./rate-limit";
 import type { D1Database, PublicUser, UserRow, WorkerEnv } from "./types";
+
+// Valid PBKDF2-SHA256 hash format used to equalize timing when a login email does not exist.
+const DUMMY_PASSWORD_HASH =
+  "pbkdf2_sha256$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 function toPublicUser(row: UserRow): PublicUser {
   return {
@@ -155,6 +160,14 @@ export async function registerUser(
   if (phone.length < 8) return { error: "Enter a valid mobile number.", status: 400 };
   if (input.password.length < 8) return { error: "Password must be at least 8 characters.", status: 400 };
 
+  if (
+    await isRateLimited(db, [
+      { action: "USER_REGISTERED", windowModifier: "-60 minutes", column: "ip_address", value: ipAddress, limit: 5 },
+    ])
+  ) {
+    return { error: "Too many registration attempts. Please try again later.", status: 429 };
+  }
+
   const existing = await db
     .prepare(`SELECT id FROM users WHERE email = ? LIMIT 1`)
     .bind(email)
@@ -209,12 +222,31 @@ export async function loginUser(
     return { error: "Email and password are required.", status: 400 };
   }
 
+  if (
+    await isRateLimited(db, [
+      { action: "USER_LOGIN_FAILED", windowModifier: "-15 minutes", column: "actor_email", value: email, limit: 5 },
+      { action: "USER_LOGIN_FAILED", windowModifier: "-15 minutes", column: "ip_address", value: ipAddress, limit: 15 },
+    ])
+  ) {
+    return { error: "Too many failed login attempts. Please try again later.", status: 429 };
+  }
+
   const row = await db
     .prepare(`SELECT id, name, email, phone, password_hash, role, created_at FROM users WHERE email = ? LIMIT 1`)
     .bind(email)
     .first<UserRow>();
 
   if (!row) {
+    await verifyPassword(input.password, DUMMY_PASSWORD_HASH);
+    await recordAuditLog(db, {
+      actorEmail: email,
+      actorRole: null,
+      action: "USER_LOGIN_FAILED",
+      entityType: "user",
+      entityId: null,
+      details: { reason: "user_not_found" },
+      ipAddress,
+    });
     return { error: "Invalid email or password.", status: 401 };
   }
 

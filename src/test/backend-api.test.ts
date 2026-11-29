@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleApiRequest } from "@/server/router";
+import { verifyTurnstileToken } from "@/server/turnstile";
 import type { D1Database, D1PreparedStatement, WorkerEnv } from "@/server/types";
 
 function createSqliteD1(sqlFile: string): { db: D1Database; raw: DatabaseSync } {
@@ -289,5 +290,186 @@ describe("Cloudflare Worker API (Auth, Orders, Admin, Audit Logs)", () => {
     );
     expect(lockedLogin.status).toBe(403);
     expect((await lockedLogin.json()).error).toBe("Demo license limit reached, You cannot proceed with the Demo");
+
+    // 14. Public settings omits changed_by from rateHistory, while admin endpoint includes it
+    const publicSettingsRes = await api("/api/settings/public", { method: "GET" });
+    expect(publicSettingsRes.status).toBe(200);
+    const publicSettingsJson = await publicSettingsRes.json();
+    expect(publicSettingsJson.rateHistory.length).toBeGreaterThan(0);
+    for (const item of publicSettingsJson.rateHistory as Array<Record<string, unknown>>) {
+      expect(item).not.toHaveProperty("changed_by");
+    }
+
+    const customerRateHistoryRes = await api("/api/admin/settings/rate-history", { method: "GET" }, customerCookie);
+    expect(customerRateHistoryRes.status).toBe(403);
+
+    const adminRateHistoryRes = await api("/api/admin/settings/rate-history", { method: "GET" }, adminCookie);
+    expect(adminRateHistoryRes.status).toBe(200);
+    const adminRateHistoryJson = await adminRateHistoryRes.json();
+    const changedByList = (adminRateHistoryJson.rateHistory as Array<{ changed_by?: string | null }>).map(
+      (r) => r.changed_by,
+    );
+    expect(changedByList).toContain("admin@govindausdt.com");
+  });
+
+  it("rate-limits brute-force login, registration spam, and excessive order creation", async () => {
+    // 1. Register a customer from IP 203.0.113.10
+    const reg1 = await api("/api/auth/register", {
+      method: "POST",
+      headers: { "cf-connecting-ip": "203.0.113.10" },
+      body: JSON.stringify({
+        name: "Rate Test User",
+        email: "ratetest@example.com",
+        phone: "+919876543210",
+        password: "Password123!",
+      }),
+    });
+    expect(reg1.status).toBe(201);
+    const customerCookie = extractCookie(reg1);
+
+    // 2. Five failed logins for the same email trigger 429 on the 6th attempt
+    for (let i = 0; i < 5; i++) {
+      const failRes = await api("/api/auth/login", {
+        method: "POST",
+        headers: { "cf-connecting-ip": "203.0.113.11" },
+        body: JSON.stringify({ email: "ratetest@example.com", password: "WrongPassword!" }),
+      });
+      expect(failRes.status).toBe(401);
+    }
+    const throttledLogin = await api("/api/auth/login", {
+      method: "POST",
+      headers: { "cf-connecting-ip": "203.0.113.11" },
+      body: JSON.stringify({ email: "ratetest@example.com", password: "Password123!" }),
+    });
+    expect(throttledLogin.status).toBe(429);
+    expect(throttledLogin.headers.get("retry-after")).toBe("900");
+
+    // 3. Unknown email also counts toward failed-login rate limiting
+    for (let i = 0; i < 5; i++) {
+      const unknownFail = await api("/api/auth/login", {
+        method: "POST",
+        headers: { "cf-connecting-ip": "203.0.113.12" },
+        body: JSON.stringify({ email: "nobody@example.com", password: "WrongPassword!" }),
+      });
+      expect(unknownFail.status).toBe(401);
+    }
+    const throttledUnknown = await api("/api/auth/login", {
+      method: "POST",
+      headers: { "cf-connecting-ip": "203.0.113.12" },
+      body: JSON.stringify({ email: "nobody@example.com", password: "WrongPassword!" }),
+    });
+    expect(throttledUnknown.status).toBe(429);
+
+    // 4. Registration rate limit: 5 registrations per hour per IP (reg1 was #1)
+    for (let i = 2; i <= 5; i++) {
+      const r = await api("/api/auth/register", {
+        method: "POST",
+        headers: { "cf-connecting-ip": "203.0.113.10" },
+        body: JSON.stringify({
+          name: `User ${i}`,
+          email: `user${i}@example.com`,
+          phone: "+919876543210",
+          password: "Password123!",
+        }),
+      });
+      expect(r.status).toBe(201);
+    }
+    const throttledReg = await api("/api/auth/register", {
+      method: "POST",
+      headers: { "cf-connecting-ip": "203.0.113.10" },
+      body: JSON.stringify({
+        name: "User 6",
+        email: "user6@example.com",
+        phone: "+919876543210",
+        password: "Password123!",
+      }),
+    });
+    expect(throttledReg.status).toBe(429);
+
+    // 5. Order creation rate limit: 10 orders per 15 min per user
+    for (let i = 0; i < 10; i++) {
+      const ord = await api(
+        "/api/orders",
+        {
+          method: "POST",
+          headers: { "cf-connecting-ip": "203.0.113.13" },
+          body: JSON.stringify({
+            inrAmount: 1000,
+            network: "TRC20",
+            walletAddress: "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+            paymentMethod: "UPI",
+          }),
+        },
+        customerCookie,
+      );
+      expect(ord.status).toBe(201);
+    }
+    const throttledOrder = await api(
+      "/api/orders",
+      {
+        method: "POST",
+        headers: { "cf-connecting-ip": "203.0.113.13" },
+        body: JSON.stringify({
+          inrAmount: 1000,
+          network: "TRC20",
+          walletAddress: "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+          paymentMethod: "UPI",
+        }),
+      },
+      customerCookie,
+    );
+    expect(throttledOrder.status).toBe(429);
+  });
+
+  it("enforces Cloudflare Turnstile verification on signup and login when configured", async () => {
+    const turnstileEnv: WorkerEnv = {
+      ...env,
+      TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
+      TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",
+    };
+
+    // Public settings exposes turnstileSiteKey when both site and secret keys are set
+    const pubRes = await handleApiRequest(new Request("https://govindausdt.com/api/settings/public"), turnstileEnv);
+    expect(pubRes.status).toBe(200);
+    expect((await pubRes.json()).turnstileSiteKey).toBe("1x00000000000000000000AA");
+
+    // Register without turnstileToken is rejected with 400
+    const missingReg = await handleApiRequest(
+      new Request("https://govindausdt.com/api/auth/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Bot User",
+          email: "bot@example.com",
+          phone: "+919876543210",
+          password: "Password123!",
+        }),
+      }),
+      turnstileEnv,
+    );
+    expect(missingReg.status).toBe(400);
+
+    // Login without turnstileToken is rejected with 400
+    const missingLogin = await handleApiRequest(
+      new Request("https://govindausdt.com/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "admin@govindausdt.com", password: "AdminPassword123!" }),
+      }),
+      turnstileEnv,
+    );
+    expect(missingLogin.status).toBe(400);
+
+    // verifyTurnstileToken handles both valid and invalid Cloudflare responses
+    const okFetch = async () => new Response(JSON.stringify({ success: true }), { status: 200 });
+    expect(await verifyTurnstileToken("secret", "valid-token", "203.0.113.10", okFetch as typeof fetch)).toEqual({
+      ok: true,
+    });
+
+    const failFetch = async () => new Response(JSON.stringify({ success: false }), { status: 200 });
+    expect(await verifyTurnstileToken("secret", "bad-token", "203.0.113.10", failFetch as typeof fetch)).toEqual({
+      ok: false,
+      error: "Human verification failed. Please try again.",
+    });
   });
 });

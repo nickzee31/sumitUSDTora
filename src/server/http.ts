@@ -9,7 +9,8 @@ export function jsonResponse(data: unknown, status = 200, headers?: HeadersInit)
 }
 
 export function errorResponse(message: string, status = 400, details?: unknown): Response {
-  return jsonResponse({ error: message, ...(details !== undefined ? { details } : {}) }, status);
+  const headers: HeadersInit | undefined = status === 429 ? { "retry-after": "900" } : undefined;
+  return jsonResponse({ error: message, ...(details !== undefined ? { details } : {}) }, status, headers);
 }
 
 export function getClientIp(request: Request): string | null {

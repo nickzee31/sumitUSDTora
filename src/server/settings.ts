@@ -62,9 +62,14 @@ export async function getPaymentConfig(db: D1Database): Promise<PaymentConfig> {
   }
 }
 
-export async function getRateHistory(db: D1Database, limit = 30): Promise<RateHistoryRow[]> {
+export async function getRateHistory(
+  db: D1Database,
+  limit = 30,
+  includeActor = false,
+): Promise<RateHistoryRow[]> {
+  const columns = includeActor ? "id, rate_inr, changed_by, created_at" : "id, rate_inr, created_at";
   const rows = await db
-    .prepare(`SELECT id, rate_inr, changed_by, created_at FROM rate_history ORDER BY created_at DESC LIMIT ?`)
+    .prepare(`SELECT ${columns} FROM rate_history ORDER BY created_at DESC LIMIT ?`)
     .bind(limit)
     .all<RateHistoryRow>();
   return rows.results ?? [];

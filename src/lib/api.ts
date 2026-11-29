@@ -17,6 +17,7 @@ export type PublicSettingsResponse = {
   paymentConfig: PaymentConfig;
   rateHistory: RateHistoryRow[];
   supportConfig: SupportConfig;
+  turnstileSiteKey: string | null;
 };
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
@@ -65,14 +66,20 @@ export function usePublicSettings() {
   });
 }
 
-export async function loginApi(input: { email: string; password: string }) {
+export async function loginApi(input: { email: string; password: string; turnstileToken?: string }) {
   return apiFetch<{ user: PublicUser }>("/api/auth/login", {
     method: "POST",
     body: JSON.stringify(input),
   });
 }
 
-export async function registerApi(input: { name: string; email: string; phone: string; password: string }) {
+export async function registerApi(input: {
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+  turnstileToken?: string;
+}) {
   return apiFetch<{ user: PublicUser }>("/api/auth/register", {
     method: "POST",
     body: JSON.stringify(input),
@@ -178,6 +185,14 @@ export async function updateRateApi(rateInr: number) {
   return apiFetch<{ rateInr: number }>("/api/admin/settings/rate", {
     method: "PUT",
     body: JSON.stringify({ rateInr }),
+  });
+}
+
+export function useAdminRateHistory(enabled = true) {
+  return useQuery({
+    queryKey: ["admin", "rate-history"],
+    queryFn: () => apiFetch<{ rateHistory: RateHistoryRow[] }>("/api/admin/settings/rate-history"),
+    enabled,
   });
 }
 

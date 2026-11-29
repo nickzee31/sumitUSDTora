@@ -19,12 +19,23 @@ import {
   rejectOrder,
   submitOrderPayment,
 } from "./orders";
-import { getPublicSettings, updatePaymentConfig, updateRate, updateSupportConfig } from "./settings";
+import { getPublicSettings, getRateHistory, updatePaymentConfig, updateRate, updateSupportConfig } from "./settings";
+import { getTurnstileSiteKey, isTurnstileEnabled, verifyTurnstileToken } from "./turnstile";
 import type { NetworkId, PaymentConfig, PaymentMethod, SupportConfig, WorkerEnv } from "./types";
 
 let adminBootstrapped = false;
 
 const DEMO_LICENSE_LIMIT_MESSAGE = "Demo license limit reached, You cannot proceed with the Demo";
+
+async function checkTurnstile(
+  env: WorkerEnv,
+  token: string | undefined,
+  ip: string | null,
+): Promise<Response | null> {
+  if (!isTurnstileEnabled(env)) return null;
+  const result = await verifyTurnstileToken(env.TURNSTILE_SECRET_KEY!, token ?? "", ip);
+  return result.ok ? null : errorResponse(result.error, 400);
+}
 
 export async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Response> {
   const url = new URL(request.url);
@@ -58,7 +69,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
   // --- Public settings (rate, rate history, payment details) ---
   if (path === "/api/settings/public" && method === "GET") {
     const settings = await getPublicSettings(db);
-    return jsonResponse(settings);
+    return jsonResponse({ ...settings, turnstileSiteKey: getTurnstileSiteKey(env) });
   }
 
   // --- Auth routes ---
@@ -66,8 +77,17 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     if (env.DEMO_LOCKED === "true") {
       return errorResponse(DEMO_LICENSE_LIMIT_MESSAGE, 403);
     }
-    const body = await readJsonBody<{ name?: string; email?: string; phone?: string; password?: string }>(request);
+    const body = await readJsonBody<{
+      name?: string;
+      email?: string;
+      phone?: string;
+      password?: string;
+      turnstileToken?: string;
+    }>(request);
     if (!body) return errorResponse("Invalid JSON body.", 400);
+
+    const turnstileError = await checkTurnstile(env, body.turnstileToken, ip);
+    if (turnstileError) return turnstileError;
 
     const res = await registerUser(
       db,
@@ -92,8 +112,11 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     if (env.DEMO_LOCKED === "true") {
       return errorResponse(DEMO_LICENSE_LIMIT_MESSAGE, 403);
     }
-    const body = await readJsonBody<{ email?: string; password?: string }>(request);
+    const body = await readJsonBody<{ email?: string; password?: string; turnstileToken?: string }>(request);
     if (!body) return errorResponse("Invalid JSON body.", 400);
+
+    const turnstileError = await checkTurnstile(env, body.turnstileToken, ip);
+    if (turnstileError) return turnstileError;
 
     const res = await loginUser(
       db,
@@ -277,6 +300,11 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       const res = await updateRate(db, admin, Number(body.rateInr), ip);
       if ("error" in res) return errorResponse(res.error, res.status);
       return jsonResponse(res);
+    }
+
+    if (path === "/api/admin/settings/rate-history" && method === "GET") {
+      const rateHistory = await getRateHistory(db, 30, true);
+      return jsonResponse({ rateHistory });
     }
 
     if (path === "/api/admin/settings/payment" && method === "PUT") {

@@ -118,7 +118,7 @@ export interface AuditLogRow {
 export interface RateHistoryRow {
   id: string;
   rate_inr: number;
-  changed_by: string | null;
+  changed_by?: string | null;
   created_at: string;
 }
 
@@ -145,4 +145,6 @@ export interface WorkerEnv {
   ENABLE_DEMO_ACCOUNTS?: string;
   DEMO_LOCKED?: string;
   APP_NAME?: string;
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
 }

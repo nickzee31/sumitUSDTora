@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { meta, PageHero } from "@/components/site/Layout";
+import { TurnstileWidget } from "@/components/site/TurnstileWidget";
 import { inr } from "@/components/site/sections";
 import {
   completeOrderApi,
@@ -36,6 +37,7 @@ import {
   useAdminAuditLogs,
   useAdminCustomers,
   useAdminOrders,
+  useAdminRateHistory,
   useCurrentUser,
   useInvalidateAppQueries,
   usePublicSettings,
@@ -52,15 +54,23 @@ const ADMIN_WORK_IN_PROGRESS = false;
 
 function AdminLoginCard({ currentCustomerEmail }: { currentCustomerEmail?: string | undefined }) {
   const invalidateAll = useInvalidateAppQueries();
+  const { data: settings } = usePublicSettings();
+  const turnstileSiteKey = settings?.turnstileSiteKey || import.meta.env["VITE_TURNSTILE_SITE_KEY"] || null;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [loading, setLoading] = useState(false);
 
   const handleAdminLogin = async (e: FormEvent) => {
     e.preventDefault();
+    if (turnstileSiteKey && !turnstileToken) {
+      toast.error("Please complete the human verification check.");
+      return;
+    }
     setLoading(true);
     try {
-      const res = await loginApi({ email, password });
+      const res = await loginApi({ email, password, ...(turnstileToken ? { turnstileToken } : {}) });
       if (res.user.role !== "admin") {
         toast.error("This account does not have admin access.");
         return;
@@ -68,6 +78,7 @@ function AdminLoginCard({ currentCustomerEmail }: { currentCustomerEmail?: strin
       invalidateAll();
       toast.success("Signed in to Admin Panel");
     } catch (err) {
+      setTurnstileResetKey((k) => k + 1);
       toast.error(err instanceof Error ? err.message : "Admin sign in failed", {
         duration: Infinity,
       });
@@ -118,7 +129,16 @@ function AdminLoginCard({ currentCustomerEmail }: { currentCustomerEmail?: strin
               className="h-12 rounded-xl"
             />
           </div>
-          <Button type="submit" disabled={loading} className="h-12 w-full rounded-xl text-base font-bold">
+          <TurnstileWidget
+            siteKey={turnstileSiteKey}
+            resetKey={turnstileResetKey}
+            onTokenChange={setTurnstileToken}
+          />
+          <Button
+            type="submit"
+            disabled={loading || (Boolean(turnstileSiteKey) && !turnstileToken)}
+            className="h-12 w-full rounded-xl text-base font-bold"
+          >
             {loading ? "Signing in…" : "Sign in to Admin"}
           </Button>
         </form>
@@ -588,6 +608,7 @@ function AdminCustomersTab() {
 
 function AdminRateTab() {
   const { data: settings } = usePublicSettings();
+  const { data: adminRateHistory } = useAdminRateHistory();
   const invalidateAll = useInvalidateAppQueries();
   const [rateInput, setRateInput] = useState("");
   const [saving, setSaving] = useState(false);
@@ -643,7 +664,7 @@ function AdminRateTab() {
       <div className="rounded-3xl border border-border bg-card/85 p-6">
         <h3 className="text-base font-bold">Recent Rate Changes</h3>
         <div className="mt-4 space-y-2 max-h-64 overflow-y-auto">
-          {(settings?.rateHistory ?? []).map((item) => (
+          {(adminRateHistory?.rateHistory ?? settings?.rateHistory ?? []).map((item) => (
             <div key={item.id} className="flex items-center justify-between rounded-xl bg-secondary/60 px-3 py-2 text-xs">
               <span className="font-mono font-bold text-primary">{inr(item.rate_inr)}</span>
               <span className="text-muted-foreground">{item.changed_by ?? "system"}</span>
