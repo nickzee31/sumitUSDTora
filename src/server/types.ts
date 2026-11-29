@@ -143,5 +143,6 @@ export interface WorkerEnv {
   ADMIN_NAME?: string;
   ADMIN_PHONE?: string;
   ENABLE_DEMO_ACCOUNTS?: string;
+  DEMO_LOCKED?: string;
   APP_NAME?: string;
 }

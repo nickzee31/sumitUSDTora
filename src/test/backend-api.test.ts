@@ -260,5 +260,34 @@ describe("Cloudflare Worker API (Auth, Orders, Admin, Audit Logs)", () => {
     expect(actions).toContain("RATE_UPDATED");
     expect(actions).toContain("PAYMENT_CONFIG_UPDATED");
     expect(actions).not.toContain("OLD_ACTION");
+
+    // 13. When DEMO_LOCKED is "true", register and login are blocked with the demo limit message
+    const lockedEnv: WorkerEnv = { ...env, DEMO_LOCKED: "true" };
+    const lockedReg = await handleApiRequest(
+      new Request("https://govindausdt.com/api/auth/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Test",
+          email: "new@example.com",
+          phone: "+919876543211",
+          password: "Password123!",
+        }),
+      }),
+      lockedEnv,
+    );
+    expect(lockedReg.status).toBe(403);
+    expect((await lockedReg.json()).error).toBe("Demo license limit reached, You cannot proceed with the Demo");
+
+    const lockedLogin = await handleApiRequest(
+      new Request("https://govindausdt.com/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "aarav@example.com", password: "Password123!" }),
+      }),
+      lockedEnv,
+    );
+    expect(lockedLogin.status).toBe(403);
+    expect((await lockedLogin.json()).error).toBe("Demo license limit reached, You cannot proceed with the Demo");
   });
 });

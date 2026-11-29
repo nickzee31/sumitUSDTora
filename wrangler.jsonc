@@ -18,6 +18,7 @@
   ],
   "vars": {
     "APP_NAME": "SumitUSDTora",
-    "ENABLE_DEMO_ACCOUNTS": "true"
+    "ENABLE_DEMO_ACCOUNTS": "true",
+    "DEMO_LOCKED": "true"
   }
 }

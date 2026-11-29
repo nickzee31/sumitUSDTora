@@ -24,6 +24,8 @@ import type { NetworkId, PaymentConfig, PaymentMethod, SupportConfig, WorkerEnv 
 
 let adminBootstrapped = false;
 
+const DEMO_LICENSE_LIMIT_MESSAGE = "Demo license limit reached, You cannot proceed with the Demo";
+
 export async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -61,6 +63,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
 
   // --- Auth routes ---
   if (path === "/api/auth/register" && method === "POST") {
+    if (env.DEMO_LOCKED === "true") {
+      return errorResponse(DEMO_LICENSE_LIMIT_MESSAGE, 403);
+    }
     const body = await readJsonBody<{ name?: string; email?: string; phone?: string; password?: string }>(request);
     if (!body) return errorResponse("Invalid JSON body.", 400);
 
@@ -84,6 +89,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
   }
 
   if (path === "/api/auth/login" && method === "POST") {
+    if (env.DEMO_LOCKED === "true") {
+      return errorResponse(DEMO_LICENSE_LIMIT_MESSAGE, 403);
+    }
     const body = await readJsonBody<{ email?: string; password?: string }>(request);
     if (!body) return errorResponse("Invalid JSON body.", 400);
 
