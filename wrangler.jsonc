@@ -19,6 +19,7 @@
   "vars": {
     "APP_NAME": "SumitUSDTora",
     "ENABLE_DEMO_ACCOUNTS": "true",
-    "DEMO_LOCKED": "true"
+    "DEMO_LOCKED": "true",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGYnyaDDID_Toee_"
   }
 }
