@@ -41,7 +41,9 @@ export function AuthCard({ mode }: { mode: "signin" | "signup" }) {
         await navigate({ to: "/orders" });
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Authentication failed");
+      toast.error(err instanceof Error ? err.message : "Authentication failed", {
+        duration: Infinity,
+      });
     } finally {
       setLoading(false);
     }

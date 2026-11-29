@@ -68,7 +68,9 @@ function AdminLoginCard({ currentCustomerEmail }: { currentCustomerEmail?: strin
       invalidateAll();
       toast.success("Signed in to Admin Panel");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Admin sign in failed");
+      toast.error(err instanceof Error ? err.message : "Admin sign in failed", {
+        duration: Infinity,
+      });
     } finally {
       setLoading(false);
     }
